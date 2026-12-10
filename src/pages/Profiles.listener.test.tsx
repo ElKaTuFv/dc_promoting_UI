@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Profiles from './Profiles'
 import { ChatRealtimeProvider } from '../ChatRealtime'
+import { AuthProvider } from '../Auth'
 import type { Profile } from '../types'
 
 const mocks = vi.hoisted(() => ({
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
+  authMe: vi.fn(),
 }))
 vi.mock('../api', () => ({
   profilesApi: {
@@ -27,6 +29,11 @@ vi.mock('../api', () => ({
   },
   chatsApi: { list: mocks.listChats },
   chatWebSocketUrl: (id: number) => `ws://test/api/v1/chats/ws/${id}`,
+  authApi: { me: mocks.authMe },
+  getAccessToken: () => 'test-token',
+  setAccessToken: vi.fn(),
+  clearAccessToken: vi.fn(),
+  setUnauthorizedHandler: vi.fn(),
 }))
 
 const profile = (listener_status: 'running' | 'stopped' = 'stopped'): Profile => ({
@@ -42,7 +49,7 @@ const profile = (listener_status: 'running' | 'stopped' = 'stopped'): Profile =>
 
 function renderProfiles() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={queryClient}><Profiles /></QueryClientProvider>)
+  return render(<QueryClientProvider client={queryClient}><AuthProvider><Profiles /></AuthProvider></QueryClientProvider>)
 }
 
 class MockWebSocket {
@@ -59,6 +66,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   MockWebSocket.instances = []
   vi.stubGlobal('WebSocket', MockWebSocket)
+  mocks.authMe.mockResolvedValue({
+    user: { id: 1, username: 'admin', email: 'admin@example.test', role: 'admin', is_active: true },
+    subscription: null, features: [], feature_entitlements: { ws_realtime_listener: 'true' },
+  })
   mocks.listChats.mockResolvedValue([])
   mocks.list.mockResolvedValue([profile()])
 })
@@ -86,7 +97,7 @@ describe('Profile listener controls', () => {
     mocks.start.mockResolvedValue({ status: 'success', message: 'Listener started', data: { id: 1, listener_status: 'running' } })
     mocks.stop.mockResolvedValue({ status: 'success', message: 'Listener stopped', data: { id: 1, listener_status: 'stopped' } })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={queryClient}><ChatRealtimeProvider><Profiles /></ChatRealtimeProvider></QueryClientProvider>)
+    render(<QueryClientProvider client={queryClient}><AuthProvider><ChatRealtimeProvider><Profiles /></ChatRealtimeProvider></AuthProvider></QueryClientProvider>)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Start listener' }))
     await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1))

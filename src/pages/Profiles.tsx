@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { profilesApi } from '../api'
 import { useProfiles } from '../hooks'
+import { useAuth, useFeature } from '../Auth'
 import type { Profile } from '../types'
 import { Async, Banner, Btn, Confirm, Field, FormModal, PageHead, Tbl, fmt, inp, toIso, toLocal, toast } from '../ui'
 
@@ -10,6 +11,17 @@ const blank = { name: '', level: '0', active: '', nonactive: '' }
 export default function Profiles() {
   const qc = useQueryClient()
   const q = useProfiles()
+  const { profile } = useAuth()
+  const quota = useFeature('max_discord_accounts')
+  const realtime = useFeature('ws_realtime_listener')
+  const isAdmin = profile?.user.role === 'admin'
+  const quotaReached = !isAdmin && q.isSuccess && quota.limit !== null && (q.data?.length ?? 0) >= quota.limit
+  const quotaReason = isAdmin ? '' : quota.limit === null
+    ? 'Subscription tidak menyediakan kuota akun Discord.'
+    : q.isError ? 'Kuota akun Discord belum dapat diverifikasi.'
+      : quotaReached ? `Kuota ${quota.raw} akun Discord telah tercapai.` : ''
+  const canCreate = isAdmin || (q.isSuccess && quota.limit !== null && !quotaReached)
+  const canStartListener = isAdmin || realtime.enabled
   const [edit, setEdit] = useState<Profile | 'new' | null>(null)
   const [del, setDel] = useState<Profile | null>(null)
   const [f, setF] = useState(blank)
@@ -57,7 +69,11 @@ export default function Profiles() {
   }
   return (
     <>
-      <PageHead title="Profil Discord" sub="Akun yang dipakai backend untuk mengirim pesan. Kredensial Discord tidak pernah dimasukkan di sini." action={<Btn onClick={() => open('new')}>Tambah profil</Btn>} />
+      <PageHead title="Profil Discord" sub="Akun yang dipakai backend untuk mengirim pesan. Kredensial Discord tidak pernah dimasukkan di sini." action={<Btn disabled={!canCreate} title={quotaReason || undefined} onClick={() => open('new')}>Tambah profil</Btn>} />
+      {!isAdmin && <p className="mb-4 text-sm text-muted" role={quotaReason ? 'status' : undefined}>
+        {quotaReason || `Kuota ${quota.limit} akun Discord · ${q.data?.length ?? '…'} digunakan.`}
+      </p>}
+      {!canStartListener && <Banner kind="warn">Listener realtime terkunci: subscription tidak mengaktifkan entitlement <code>ws_realtime_listener</code>.</Banner>}
       <Banner kind="info">“Login Discord” membuka browser di komputer backend dan menunggu Anda menyelesaikan login di sana. Menghapus profil hanya menghapus datanya di dashboard, bukan data browser tersimpan.</Banner>
       {login.isPending && <Banner kind="warn">Menunggu login di browser backend untuk profil <b>{login.variables?.name}</b>… Proses ini bisa memakan waktu. Jangan tutup halaman ini.</Banner>}
       {listener.isError && (
@@ -75,7 +91,7 @@ export default function Profiles() {
               <td>{fmt(p.active_at)}</td><td>{fmt(p.nonactive_at)}</td>
               <td>{p.active_at ? 'Berulang setiap hari' : 'Tanpa jadwal (tidak dipilih otomatis)'}</td>
               <td className="whitespace-nowrap">
-                <Btn disabled={listener.isPending} variant={p.listener_status === 'running' ? 'danger' : 'primary'} onClick={() => listener.mutate({ id: p.id, start: p.listener_status !== 'running' })}>
+                <Btn disabled={listener.isPending || (p.listener_status !== 'running' && !canStartListener)} title={p.listener_status !== 'running' && !canStartListener ? 'Subscription tidak mengaktifkan listener realtime.' : undefined} variant={p.listener_status === 'running' ? 'danger' : 'primary'} onClick={() => listener.mutate({ id: p.id, start: p.listener_status !== 'running' })}>
                   {listener.isPending && listener.variables?.id === p.id
                     ? 'Memproses…'
                     : p.listener_status === 'running' ? 'Stop listener' : 'Start listener'}

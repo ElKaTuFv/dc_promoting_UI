@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { chatsApi } from '../api'
 import { useProfiles } from '../hooks'
+import { useAuth, useFeature } from '../Auth'
 import type { Chat, ChatContact, RoomId } from '../types'
 import { Banner, Btn, PageHead, fmt, inp } from '../ui'
 import { useChatRealtime } from '../ChatRealtime'
@@ -49,6 +50,9 @@ export default function Chats() {
   const queryClient = useQueryClient()
   const profilesQuery = useProfiles()
   const realtime = useChatRealtime()
+  const { profile } = useAuth()
+  const replyEntitlement = useFeature('auto_reply_enabled')
+  const canReply = profile?.user.role === 'admin' || replyEntitlement.enabled
   const [profileId, setProfileId] = useState<number | null>(null)
   const [roomId, setRoomId] = useState<RoomId | null>(null)
   const [search, setSearch] = useState('')
@@ -126,6 +130,10 @@ export default function Chats() {
 
   const sendReply = async (event: FormEvent) => {
     event.preventDefault()
+    if (!canReply) {
+      setSendError('Subscription tidak mengaktifkan entitlement balasan otomatis.')
+      return
+    }
     const body = replyText.trim()
     if (!body || !targetMessage || profileId === null || roomId === null || sending) return
     setSending(true)
@@ -270,6 +278,7 @@ export default function Chats() {
                           type="button"
                           aria-label={`Balas pesan ${senderName(chat)}`}
                           title="Balas pesan"
+                          disabled={!canReply}
                           onClick={() => {
                             setReplyTarget(chat)
                             setSendError(null)
@@ -286,6 +295,7 @@ export default function Chats() {
             )}
             {roomId !== null && (
               <form onSubmit={sendReply} className="border-t border-line p-3">
+                {!canReply && <div className="mb-2"><Banner kind="warn">Balasan terkunci: subscription tidak mengaktifkan entitlement <code>auto_reply_enabled</code>.</Banner></div>}
                 {sendError && <div className="mb-2"><Banner kind="error">{sendError}</Banner></div>}
                 {replyTarget && (
                   <div className="mb-2 flex items-center justify-between gap-2 rounded-md bg-raised px-3 py-2 text-xs text-soft">
@@ -300,14 +310,14 @@ export default function Chats() {
                     placeholder={targetMessage ? 'Tulis balasan…' : 'Tidak ada pesan yang dapat dibalas'}
                     value={replyText}
                     onChange={(event) => setReplyText(event.target.value)}
-                    disabled={!targetMessage || sending}
+                    disabled={!canReply || !targetMessage || sending}
                     rows={1}
                   />
                   <button
                     type="submit"
                     aria-label="Kirim pesan"
                     title="Kirim pesan"
-                    disabled={!replyText.trim() || !targetMessage || sending}
+                    disabled={!canReply || !replyText.trim() || !targetMessage || sending}
                     className="inline-flex size-10 shrink-0 items-center justify-center rounded-md bg-accent text-white transition-colors hover:bg-accent-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <SendIcon />

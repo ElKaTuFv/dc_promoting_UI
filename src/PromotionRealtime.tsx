@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { promotionApi } from './api'
+import { useAuth, useFeature } from './Auth'
+import { handleWebSocketClose, promotionApi } from './api'
 import { isWaitingForRetry, notifyPromotionCompletion, parsePromotionCompletion, schedulingWebSocketUrl } from './promotionEvents'
 import type { PromoLog } from './types'
 import { Banner, Btn } from './ui'
 
-type Connection = 'connecting' | 'connected' | 'reconnecting'
+type Connection = 'connecting' | 'connected' | 'reconnecting' | 'blocked'
 
 export default function PromotionRealtime() {
   const qc = useQueryClient()
+  const { profile } = useAuth()
+  const promotionEntitlement = useFeature('auto_promote_interval_min')
+  const canStream = profile?.user.role === 'admin' || promotionEntitlement.enabled
   const [connection, setConnection] = useState<Connection>('connecting')
   const [apiIssue, setApiIssue] = useState('')
   const [queuedCount, setQueuedCount] = useState(0)
@@ -18,6 +22,10 @@ export default function PromotionRealtime() {
   const canRequestPermission = secure && permission === 'default'
 
   useEffect(() => {
+    if (!canStream) {
+      setConnection('blocked')
+      return
+    }
     let stopped = false
     let socket: WebSocket | undefined
     let retryTimer = 0
@@ -46,8 +54,8 @@ export default function PromotionRealtime() {
       setConnection(retry ? 'reconnecting' : 'connecting')
       try {
         socket = new WebSocket(schedulingWebSocketUrl())
-      } catch (error) {
-        setApiIssue(`WebSocket scheduler tidak tersedia: ${(error as Error).message}`)
+      } catch {
+        setApiIssue('WebSocket scheduler tidak tersedia. Periksa konfigurasi API.')
         setConnection('reconnecting')
         retryTimer = window.setTimeout(() => {
           void reconcile()
@@ -86,8 +94,12 @@ export default function PromotionRealtime() {
           socket?.close()
         }
       }
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (stopped) return
+        if (event.code === 4401) {
+          handleWebSocketClose(event.code)
+          return
+        }
         window.clearTimeout(stableTimer)
         setConnection('reconnecting')
         void reconcile()
@@ -103,7 +115,7 @@ export default function PromotionRealtime() {
       window.clearTimeout(stableTimer)
       socket?.close()
     }
-  }, [qc])
+  }, [canStream, qc])
 
   const requestPermission = async () => {
     if (!canRequestPermission) return
@@ -116,7 +128,7 @@ export default function PromotionRealtime() {
     }
   }
 
-  const connectionText = connection === 'connected' ? 'Terhubung' : connection === 'connecting' ? 'Menghubungkan…' : 'Menyambungkan kembali…'
+  const connectionText = connection === 'connected' ? 'Terhubung' : connection === 'connecting' ? 'Menghubungkan…' : connection === 'blocked' ? 'Dikunci oleh subscription' : 'Menyambungkan kembali…'
   return (
     <section className="mb-5 rounded-lg bg-surface p-4 ring-1 ring-line" aria-label="Koneksi pengiriman dan notifikasi">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -130,6 +142,7 @@ export default function PromotionRealtime() {
         {canRequestPermission && <Btn variant="ghost" onClick={() => { void requestPermission() }}>Aktifkan notifikasi browser</Btn>}
       </div>
       {apiIssue && <Banner kind="warn">{apiIssue} Status terakhir tetap dapat dilihat di Log Pengiriman.</Banner>}
+      {!canStream && <p className="mt-2 text-xs text-amber-200">Stream scheduler memerlukan entitlement <code>auto_promote_interval_min</code> yang aktif.</p>}
       {queuedCount > 0 && <p className="mt-2 text-xs text-muted">{queuedCount} log menunggu pengiriman terjadwal, termasuk yang menunggu profil Discord aktif; detail ada di Log Pengiriman.</p>}
       {!secure && <p className="mt-2 text-xs text-amber-200">Notifikasi Chrome memerlukan konteks aman (HTTPS; localhost dikecualikan). Buka dashboard melalui HTTPS dan gunakan API HTTPS/WSS.</p>}
       {permission === 'denied' && <p className="mt-2 text-xs text-amber-200">Izin notifikasi ditolak. Ubah izin situs di pengaturan browser jika ingin mengaktifkannya.</p>}

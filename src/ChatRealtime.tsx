@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { chatWebSocketUrl, chatsApi } from './api'
+import { chatWebSocketUrl, chatsApi, handleWebSocketClose } from './api'
 import { useProfiles } from './hooks'
 import type { Chat, ChatConnectedEvent, ChatContact, ChatMessageCreatedEvent, ChatMessageUpdatedEvent, Profile, RoomId } from './types'
 import { toast } from './ui'
@@ -111,7 +111,7 @@ const upsertChat = (chats: Chat[], chat: Chat) => {
   return next.sort((a, b) => sentAt(a) - sentAt(b) || a.id - b.id)
 }
 
-export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
+export function ChatRealtimeProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const queryClient = useQueryClient()
   const profilesQuery = useProfiles()
   const [unread, setUnread] = useState<ConversationUnread>({})
@@ -280,6 +280,7 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
     if (!profilesQuery.data) return
     profilesById.current = new Map(profilesQuery.data.map((profile) => [profile.id, profile]))
     const desired = new Map(profilesQuery.data
+      .filter(() => enabled)
       .filter((profile) => profile.listener_status === 'running')
       .map((profile) => [profile.id, profile]))
     desiredProfiles.current = desired
@@ -404,8 +405,12 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
           }
           socket.close()
         }
-        socket.onclose = () => {
+        socket.onclose = (event) => {
           if (sockets.current.get(profileId) !== entry || !desiredProfiles.current.has(profileId)) return
+          if (event.code === 4401) {
+            handleWebSocketClose(event.code)
+            return
+          }
           connectedProfiles.current.delete(profileId)
           entry.socket = null
           scheduleReconnect(profileId, entry)
@@ -426,7 +431,7 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
     }
 
     for (const profileId of desired.keys()) connect(profileId)
-  }, [mergeContacts, mergeConversation, notifyOutsideApp, profilesQuery.data, publishUnread, queryClient, syncUnread])
+  }, [enabled, mergeContacts, mergeConversation, notifyOutsideApp, profilesQuery.data, publishUnread, queryClient, syncUnread])
 
   useEffect(() => {
     void syncUnread()

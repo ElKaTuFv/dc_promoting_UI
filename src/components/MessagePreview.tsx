@@ -1,5 +1,6 @@
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { getEmojiState, loadDiscordEmojis, setEmojiOverride, subscribeEmojiState, type EmojiMap } from '../emojiMap'
+import { useAuth, useFeature } from '../Auth'
 import { Btn, Field, inp } from '../ui'
 
 const subscribe = (listener: () => void) => subscribeEmojiState(listener)
@@ -36,13 +37,16 @@ export function renderParsedPreview(textInput: string, emojiMap: EmojiMap): Reac
 }
 
 export default function MessagePreview({ textInput, onTextChange, error }: { textInput: string; onTextChange: (value: string) => void; error?: string }) {
+  const { profile } = useAuth()
+  const parser = useFeature('custom_emoji_parser')
+  const canParseEmoji = profile?.user.role === 'admin' || parser.enabled
   const emojiState = useSyncExternalStore(subscribe, snapshot, snapshot)
   const [code, setCode] = useState('')
   const [imageUrl, setImageUrl] = useState('')
   const [issue, setIssue] = useState('')
   const emojiMap = emojiState.emojis
 
-  const preview = useMemo(() => renderParsedPreview(textInput, emojiMap), [textInput, emojiMap])
+  const preview = useMemo(() => canParseEmoji ? renderParsedPreview(textInput, emojiMap) : textInput, [canParseEmoji, textInput, emojiMap])
 
   const saveEmoji = () => {
     const normalizedCode = code.trim().replace(/^:|:$/g, '')
@@ -86,10 +90,11 @@ export default function MessagePreview({ textInput, onTextChange, error }: { tex
         />
       </Field>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+      {!canParseEmoji && <p className="text-xs text-amber-200">Pratinjau emoji terkunci: subscription tidak mengaktifkan entitlement <code>custom_emoji_parser</code>.</p>}
       <div>
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-medium">Live Preview</span>
-          <span className="text-xs text-muted">{Object.keys(emojiMap).length} emoji tersedia{emojiState.loading ? ' · memuat…' : ''}</span>
+          <span className="text-xs text-muted">{canParseEmoji ? `${Object.keys(emojiMap).length} emoji tersedia${emojiState.loading ? ' · memuat…' : ''}` : 'Emoji ditampilkan sebagai teks'}</span>
         </div>
         <div className="min-h-12 max-h-64 overflow-auto rounded-md bg-canvas p-3 text-sm leading-relaxed [overflow-wrap:anywhere] [white-space:pre-wrap]">
           {textInput ? preview : '—'}
@@ -102,11 +107,11 @@ export default function MessagePreview({ textInput, onTextChange, error }: { tex
           <div className="grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
             <input className={inp} aria-label="Kode emoji" placeholder="Kode, mis. WL" value={code} onChange={(event) => setCode(event.target.value)} />
             <input className={inp} aria-label="URL gambar emoji" placeholder="https://…/emoji.png" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} />
-            <Btn variant="ghost" onClick={saveEmoji}>Simpan</Btn>
+            <Btn variant="ghost" disabled={!canParseEmoji} onClick={saveEmoji}>Simpan</Btn>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Btn variant="ghost" disabled={emojiState.loading} onClick={() => { setIssue(''); void loadDiscordEmojis(true) }}>{emojiState.loading ? 'Memuat emoji…' : 'Muat ulang daftar Discord'}</Btn>
-            <Btn variant="ghost" onClick={removeEmoji}>Hapus kode di atas</Btn>
+            <Btn variant="ghost" disabled={!canParseEmoji || emojiState.loading} onClick={() => { setIssue(''); void loadDiscordEmojis(true) }}>{emojiState.loading ? 'Memuat emoji…' : 'Muat ulang daftar Discord'}</Btn>
+            <Btn variant="ghost" disabled={!canParseEmoji} onClick={removeEmoji}>Hapus kode di atas</Btn>
           </div>
           {(issue || emojiState.error) && <p role="alert" className="text-xs text-amber-200">{issue || emojiState.error}</p>}
         </div>

@@ -1,6 +1,7 @@
 import { Async, Badge, PageHead, Tbl, fmt } from '../ui'
 import { useChannels, useLogs, useMessages, useProfiles } from '../hooks'
 import { isWaitingForRetry } from '../promotionEvents'
+import { SubscriptionOverview } from '../Auth'
 
 export default function Dashboard() {
   const ch = useChannels(), ms = useMessages(), pr = useProfiles(), lg = useLogs()
@@ -13,6 +14,7 @@ export default function Dashboard() {
   return (
     <>
       <PageHead title="Dashboard" sub="Angka dihitung dari data endpoint yang tersedia. Pengiriman terjadwal dijalankan oleh scheduler (Celery Beat) dan worker di backend, bukan oleh halaman ini." />
+      <SubscriptionOverview />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {stats.map(([l, q, c]) => (
           <div key={l} className={`rounded-lg border-l-4 bg-surface p-4 ring-1 ring-line ${c}`}>

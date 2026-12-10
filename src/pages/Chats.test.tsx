@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Chats from './Chats'
 import { ChatRealtimeProvider } from '../ChatRealtime'
+import { AuthProvider } from '../Auth'
 import type { Chat, ChatContact, Profile } from '../types'
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   contacts: vi.fn(),
   conversation: vi.fn(),
   reply: vi.fn(),
+  authMe: vi.fn(),
   chatWebSocketUrl: vi.fn((profileId: number) => `ws://test/api/v1/chats/ws/${profileId}`),
 }))
 
@@ -21,6 +23,11 @@ vi.mock('../api', () => ({
   chatsApi: { list: mocks.listChats, contacts: mocks.contacts, conversation: mocks.conversation, reply: mocks.reply },
   chatWebSocketUrl: mocks.chatWebSocketUrl,
   promotionApi: { logs: vi.fn() },
+  authApi: { me: mocks.authMe },
+  getAccessToken: () => 'test-token',
+  setAccessToken: vi.fn(),
+  clearAccessToken: vi.fn(),
+  setUnauthorizedHandler: vi.fn(),
 }))
 
 const profiles: Profile[] = [
@@ -71,7 +78,7 @@ class MockWebSocket {
 
 function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={queryClient}><ChatRealtimeProvider><Chats /></ChatRealtimeProvider></QueryClientProvider>)
+  return render(<QueryClientProvider client={queryClient}><AuthProvider><ChatRealtimeProvider><Chats /></ChatRealtimeProvider></AuthProvider></QueryClientProvider>)
 }
 
 afterEach(() => {
@@ -81,6 +88,10 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks()
   MockWebSocket.instances = []
+  mocks.authMe.mockResolvedValue({
+    user: { id: 1, username: 'admin', email: 'admin@example.test', role: 'admin', is_active: true },
+    subscription: null, features: [], feature_entitlements: { auto_reply_enabled: 'true', ws_realtime_listener: 'true' },
+  })
   mocks.listChats.mockResolvedValue([])
   mocks.reply.mockImplementation(async (_id: number, reply: string) => chat({
     id: 100,

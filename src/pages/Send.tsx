@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { promotionApi, promotionWebSocketUrl } from '../api'
+import { handleWebSocketClose, promotionApi, promotionWebSocketUrl } from '../api'
 import { useChannels, useLogs, useMessages, useProfiles } from '../hooks'
+import { useAuth, useFeature } from '../Auth'
 import type { PromotionCompletion, SendResult } from '../types'
 import { isWaitingForRetry, notifyPromotionCompletion, parsePromotionCompletion } from '../promotionEvents'
 import { Banner, Btn, Confirm, Field, PageHead, inp, toast } from '../ui'
@@ -10,6 +11,12 @@ type Res = { kind: 'queued'; result: SendResult } | { kind: 'completed'; event: 
 
 export default function Send() {
   const qc = useQueryClient()
+  const { profile } = useAuth()
+  const promotion = useFeature('auto_promote_interval_min')
+  const canSend = profile?.user.role === 'admin' || promotion.enabled
+  const featureReason = profile?.user.role === 'admin' || canSend
+    ? ''
+    : 'Subscription tidak mengaktifkan entitlement pengiriman promosi.'
   const ms = useMessages(), ch = useChannels(), pr = useProfiles(), logs = useLogs()
   const [m, setM] = useState(''), [c, setC] = useState(''), [p, setP] = useState('')
   const [ask, setAsk] = useState(false)
@@ -85,8 +92,8 @@ export default function Send() {
       if (stopped) return
       try {
         socket = new WebSocket(promotionWebSocketUrl(queued.websocket_path))
-      } catch (error) {
-        setConnectionIssue(`Koneksi WebSocket gagal: ${(error as Error).message}`)
+      } catch {
+        setConnectionIssue('Koneksi WebSocket gagal. Periksa konfigurasi API dan coba lagi.')
         retryTimer = window.setTimeout(connect, backoff())
         return
       }
@@ -102,8 +109,12 @@ export default function Send() {
         setConnectionIssue('Koneksi ke worker terganggu; mencoba kembali dan memeriksa log.')
         socket?.close()
       }
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (stopped) return
+        if (event.code === 4401) {
+          handleWebSocketClose(event.code)
+          return
+        }
         setConnectionIssue('Koneksi ke worker terputus; mencoba kembali dan memeriksa log.')
         retryTimer = window.setTimeout(connect, backoff())
       }
@@ -135,12 +146,13 @@ export default function Send() {
     <>
       <PageHead title="Kirim promosi" sub="Permintaan masuk antrean backend. Jika belum ada profil Discord yang memenuhi syarat, scheduler akan mencoba lagi otomatis pada siklus berikutnya." />
       <div className="grid gap-6 lg:grid-cols-2">
-        <form className="space-y-4 rounded-lg bg-surface p-5 ring-1 ring-line" onSubmit={(e) => { e.preventDefault(); if (m && c) setAsk(true) }}>
+        <form className="space-y-4 rounded-lg bg-surface p-5 ring-1 ring-line" onSubmit={(e) => { e.preventDefault(); if (m && c && canSend) setAsk(true) }}>
+          {featureReason && <Banner kind="warn">{featureReason}</Banner>}
           <Field label="Pesan"><select className={inp} value={m} onChange={(e) => setM(e.target.value)} required><option value="">Pilih pesan…</option>{ms.data?.map((x) => <option key={x.id} value={x.id}>#{x.id} · {x.world} — {x.message.slice(0, 40)}</option>)}</select></Field>
           <Field label="Channel"><select className={inp} value={c} onChange={(e) => setC(e.target.value)} required><option value="">Pilih channel…</option>{ch.data?.map((x) => <option key={x.id} value={x.id}>{x.name} (level min. {x.channel_level})</option>)}</select></Field>
           <Field label="Profil" hint="Tanpa pilihan, backend memilih profil aktif yang memenuhi level channel."><select className={inp} value={p} onChange={(e) => setP(e.target.value)}><option value="">Pilih otomatis oleh backend</option>{pr.data?.map((x) => <option key={x.id} value={x.id}>{x.name} (level {x.level})</option>)}</select></Field>
           {low && <Banner>Level profil ({prof!.level}) lebih rendah dari level minimum channel ({chan!.channel_level}). Backend kemungkinan menolak pengiriman ini.</Banner>}
-          <Btn type="submit" disabled={!m || !c || send.isPending || Boolean(queued)}>{send.isPending ? 'Mengirim…' : queued ? 'Menunggu hasil worker…' : 'Tinjau & kirim'}</Btn>
+          <Btn type="submit" disabled={!m || !c || !canSend || send.isPending || Boolean(queued)} title={featureReason || undefined}>{send.isPending ? 'Mengirim…' : queued ? 'Menunggu hasil worker…' : 'Tinjau & kirim'}</Btn>
         </form>
         <div>
           {send.isPending && <Banner kind="info">Mengirim permintaan ke backend…</Banner>}

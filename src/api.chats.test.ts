@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('axios', () => ({ default: { create: () => ({ get, post }) } }))
+vi.mock('axios', () => ({
+  default: {
+    create: () => ({
+      get, post, put: vi.fn(), delete: vi.fn(),
+      interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
+    }),
+  },
+}))
 
 import { chatWebSocketUrl, chatsApi, profilesApi } from './api'
 

@@ -1,6 +1,12 @@
-import axios, { type AxiosError, type AxiosResponse } from 'axios'
-import type { Channel, ChannelInput, Chat, ChatContact, Envelope, ListenerStatus, LogUpdate, Msg, Profile, ProfileInput, PromoLog, RoomId, SendResult } from './types'
+import axios, { type AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
+import type {
+  AdminUser, AuthProfile, AuthenticatedUser, Channel, ChannelInput, Chat, ChatContact,
+  Envelope, FeatureCreate, FeatureRecord, ListenerStatus, LogUpdate, Msg, PlanCreate,
+  PlanFeatureValue, PlanRecord, PlanUpdate, Profile, ProfileInput, PromoLog, RoomId,
+  SendResult, UserSubscription,
+} from './types'
 
+const accessTokenKey = 'promo-dashboard.access-token'
 const configuredApiBase = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
 export const apiBaseUrl = (() => {
   if (!configuredApiBase) return ''
@@ -9,24 +15,81 @@ export const apiBaseUrl = (() => {
   return base.toString().replace(/\/+$/, '')
 })()
 
+export function getAccessToken() {
+  return typeof window === 'undefined' ? null : window.sessionStorage.getItem(accessTokenKey)
+}
+
+export function setAccessToken(token: string) {
+  window.sessionStorage.setItem(accessTokenKey, token)
+}
+
+export function clearAccessToken() {
+  if (typeof window !== 'undefined') window.sessionStorage.removeItem(accessTokenKey)
+}
+
+let unauthorizedHandler: (() => void) | undefined
+export function setUnauthorizedHandler(handler?: () => void) {
+  unauthorizedHandler = handler
+}
+
 export function promotionWebSocketUrl(path: string) {
   const base = apiBaseUrl || window.location.origin
   const url = new URL(path, `${base}/`)
   url.protocol = new URL(base).protocol === 'https:' ? 'wss:' : 'ws:'
+  const token = getAccessToken()
+  if (token) url.searchParams.set('token', token)
   return url.toString()
 }
 
 export function chatWebSocketUrl(profileId: number) {
-  const base = apiBaseUrl || window.location.origin
-  const url = new URL(`${base}/api/v1/chats/ws/${profileId}`)
-  url.protocol = new URL(base).protocol === 'https:' ? 'wss:' : 'ws:'
-  return url.toString()
+  return promotionWebSocketUrl(`/api/v1/chats/ws/${profileId}`)
 }
 
 const http = axios.create({ baseURL: `${apiBaseUrl}/api/v1`, timeout: 20_000 })
+export function attachBearerToken(config: InternalAxiosRequestConfig) {
+  const token = getAccessToken()
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+}
+function expireSession() {
+  if (!getAccessToken()) return
+  clearAccessToken()
+  unauthorizedHandler?.()
+}
+export function handleUnauthorizedResponse(error: AxiosError) {
+  if (error.response?.status === 401) expireSession()
+  return Promise.reject(error)
+}
+export function handleWebSocketClose(code: number) {
+  if (code === 4401) expireSession()
+}
+http.interceptors.request.use(attachBearerToken)
+http.interceptors.response.use(
+  (response) => response,
+  handleUnauthorizedResponse,
+)
 
 export class ApiError extends Error {
   constructor(message: string, public kind: 'error' | 'cancelled' | 'http' | 'network') { super(message) }
+}
+
+function httpError(error: unknown) {
+  const ax = error as AxiosError<any>
+  if (!ax.response) return new ApiError(
+    ax.code === 'ECONNABORTED'
+      ? 'Waktu permintaan habis. Periksa koneksi lalu coba lagi.'
+      : 'Tidak dapat terhubung ke backend. Periksa alamat API dan pengaturan CORS/proxy.',
+    'network',
+  )
+  const data = ax.response.data
+  const message = Array.isArray(data?.detail)
+    ? data.detail.map((item: any) => `${(item.loc ?? []).slice(1).join('.')}: ${item.msg}`).join('; ')
+    : data?.message ?? data?.detail
+  const prefix = ax.response.status === 403 ? 'Akses ditolak: ' : ''
+  return new ApiError(
+    `${prefix}${typeof message === 'string' && message ? message : `Permintaan gagal (HTTP ${ax.response.status}).`}`,
+    'http',
+  )
 }
 
 /** Memeriksa HTTP status DAN envelope: HTTP 200 dengan status "error"/"cancelled" bukan sukses. */
@@ -38,15 +101,42 @@ async function call<T>(req: Promise<AxiosResponse<Envelope<T>>>, opts: { allowCa
     return data
   } catch (e) {
     if (e instanceof ApiError) throw e
-    const ax = e as AxiosError<any>
-    if (!ax.response) throw new ApiError(ax.code === 'ECONNABORTED' ? 'Waktu permintaan habis. Cek status di Log Pengiriman sebelum mencoba lagi.' : 'Tidak dapat terhubung ke backend. Periksa alamat API dan pengaturan CORS/proxy.', 'network')
-    const d = ax.response.data
-    const msg = Array.isArray(d?.detail) ? d.detail.map((x: any) => `${(x.loc ?? []).slice(1).join('.')}: ${x.msg}`).join('; ') : (d?.message ?? d?.detail)
-    throw new ApiError(typeof msg === 'string' && msg ? msg : `Permintaan gagal (HTTP ${ax.response.status}).`, 'http')
+    throw httpError(e)
+  }
+}
+
+async function raw<T>(req: Promise<AxiosResponse<T>>): Promise<T> {
+  try {
+    return (await req).data
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    throw httpError(error)
   }
 }
 
 const text = { headers: { 'Content-Type': 'text/plain' } }
+
+export const authApi = {
+  register: (body: { username: string; email: string; password: string }) =>
+    raw<AuthenticatedUser>(http.post('/auth/register', body)),
+  login: (body: { username_or_email: string; password: string }) =>
+    raw<{ access_token: string; token_type: string; expires_in: number }>(http.post('/auth/login', body)),
+  me: () => raw<AuthProfile>(http.get('/auth/me')),
+}
+
+export const adminApi = {
+  features: () => raw<FeatureRecord[]>(http.get('/admin/features')),
+  createFeature: (body: FeatureCreate) => raw<FeatureRecord>(http.post('/admin/features', body)),
+  plans: () => raw<PlanRecord[]>(http.get('/admin/plans')),
+  createPlan: (body: PlanCreate) => raw<PlanRecord>(http.post('/admin/plans', body)),
+  updatePlan: (id: number, body: PlanUpdate) => raw<PlanRecord>(http.put(`/admin/plans/${id}`, body)),
+  deletePlan: (id: number) => raw<{ status: 'deactivated' | 'deleted'; plan_id: number }>(http.delete(`/admin/plans/${id}`)),
+  setPlanFeatures: (id: number, features: PlanFeatureValue[]) =>
+    raw<PlanRecord>(http.put(`/admin/plans/${id}/features`, { features })),
+  users: () => raw<AdminUser[]>(http.get('/admin/users')),
+  assignSubscription: (id: number, body: { plan_id: number; starts_at?: string; extend_days?: number }) =>
+    raw<UserSubscription>(http.post(`/admin/users/${id}/subscription`, body)),
+}
 
 export const channelsApi = {
   list: () => call<Channel[]>(http.get('/channels')).then((r) => r.data ?? []),

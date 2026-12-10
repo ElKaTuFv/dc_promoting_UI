@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { channelsApi } from '../api'
 import { useChannels } from '../hooks'
+import { useAuth, useFeature } from '../Auth'
 import type { Channel } from '../types'
 import { Async, Btn, Confirm, Field, FormModal, PageHead, Tbl, fmt, inp, toast } from '../ui'
 
@@ -10,6 +11,16 @@ const blank = { name: '', description: '', url: '', minutes_interval: '120', cha
 export default function Channels() {
   const qc = useQueryClient()
   const q = useChannels()
+  const { profile } = useAuth()
+  const quota = useFeature('max_target_channels')
+  const minimumInterval = useFeature('auto_promote_interval_min')
+  const isAdmin = profile?.user.role === 'admin'
+  const quotaReached = !isAdmin && q.isSuccess && quota.limit !== null && (q.data?.length ?? 0) >= quota.limit
+  const quotaReason = isAdmin ? '' : quota.limit === null
+    ? 'Subscription tidak menyediakan kuota channel ini.'
+    : q.isError ? 'Kuota channel belum dapat diverifikasi.'
+      : quotaReached ? `Kuota ${quota.raw} channel telah tercapai.` : ''
+  const canCreate = isAdmin || (q.isSuccess && quota.limit !== null && !quotaReached)
   const [edit, setEdit] = useState<Channel | 'new' | null>(null)
   const [del, setDel] = useState<Channel | null>(null)
   const [f, setF] = useState(blank)
@@ -34,13 +45,19 @@ export default function Channels() {
     if (!f.description.trim()) e.description = 'Deskripsi wajib diisi'
     if (!/^https?:\/\/\S+$/.test(f.url.trim())) e.url = 'Masukkan URL lengkap berawalan https://'
     if (!/^[1-9]\d*$/.test(f.minutes_interval)) e.minutes_interval = 'Isi bilangan bulat minimal 1'
+    else if (profile?.user.role !== 'admin' && minimumInterval.limit !== null && Number(f.minutes_interval) < minimumInterval.limit) {
+      e.minutes_interval = `Interval minimum subscription adalah ${minimumInterval.limit} menit.`
+    }
     if (!/^\d+$/.test(f.channel_level)) e.channel_level = 'Isi bilangan bulat minimal 0'
     setErr(e)
     if (!Object.keys(e).length) save.mutate()
   }
   return (
     <>
-      <PageHead title="Channel" sub="Channel Discord tujuan promosi. Level minimum menentukan profil mana yang boleh mengirim." action={<Btn onClick={() => open('new')}>Tambah channel</Btn>} />
+      <PageHead title="Channel" sub="Channel Discord tujuan promosi. Level minimum menentukan profil mana yang boleh mengirim." action={<Btn disabled={!canCreate} title={quotaReason || undefined} onClick={() => open('new')}>Tambah channel</Btn>} />
+      {!isAdmin && <p className="mb-4 text-sm text-muted" role={quotaReason ? 'status' : undefined}>
+        {quotaReason || `Kuota ${quota.limit} channel · ${q.data?.length ?? '…'} digunakan.`}
+      </p>}
       <Async q={q} empty="Belum ada channel. Tambahkan channel pertama untuk mulai mengirim promosi.">
         <Tbl head={['Nama', 'Deskripsi', 'URL Channel', 'Interval', 'Level min.', 'Diperbarui', 'Aksi']}>
           {q.data?.map((c) => (

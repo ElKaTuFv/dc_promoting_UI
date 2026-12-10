@@ -1,4 +1,76 @@
 export type Envelope<T> = { status: 'success' | 'error' | 'cancelled'; message: string; data: T }
+export interface AuthenticatedUser {
+  id: number
+  username: string
+  email: string
+  role: string
+  is_active: boolean
+}
+export interface AuthProfile {
+  user: AuthenticatedUser
+  subscription: {
+    id: number
+    status: string
+    starts_at: string
+    expires_at: string
+    plan: { id: number; name: string; description: string | null; price: string | number; duration_days: number } | null
+  } | null
+  features: string[]
+  feature_entitlements: Record<string, string>
+}
+export interface FeatureRecord {
+  id: number
+  feature_key: string
+  name: string
+  value_type: 'boolean' | 'integer'
+  description: string | null
+}
+export interface FeatureCreate {
+  feature_key: string
+  name: string
+  value_type: 'boolean' | 'integer'
+  description?: string | null
+}
+export interface PlanFeatureValue {
+  feature_key: string
+  value: string
+}
+export interface PlanRecord {
+  id: number
+  name: string
+  description: string | null
+  price: string | number
+  duration_days: number
+  is_active: boolean
+  created_at: string
+  features: Record<string, string>
+}
+export interface PlanCreate {
+  name: string
+  description: string | null
+  price: number
+  duration_days: number
+  is_active: boolean
+}
+export type PlanUpdate = Partial<PlanCreate>
+export interface UserSubscription {
+  id: number
+  user_id: number
+  plan_id: number
+  status: string
+  starts_at: string
+  expires_at: string
+}
+export interface AdminUser extends AuthenticatedUser {
+  created_at: string
+  subscription: {
+    status: string
+    plan_id: number | null
+    plan_name: string | null
+    starts_at: string | null
+    expires_at: string | null
+  } | null
+}
 export type RoomId = string
 export type ChatStatus = 'read' | 'unread' | 'queued' | 'processing' | 'sent' | 'failed' | null
 export interface Chat {
